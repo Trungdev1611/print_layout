@@ -3,7 +3,7 @@ Class=IEXPRESS
 SEDVersion=3
 [Options]
 PackagePurpose=InstallApp
-ShowInstallProgramWindow=1
+ShowInstallProgramWindow=0
 HideExtractAnimation=1
 UseLongFileName=1
 InsideCompressed=0
@@ -13,7 +13,7 @@ RebootMode=N
 InstallPrompt=%InstallPrompt%
 DisplayLicense=%DisplayLicense%
 FinishMessage=%FinishMessage%
-TargetName=C:\code\printlayout-git\print_layout\installer\PrintLayoutAddinSetup.exe
+TargetName=C:\code\printlayout\installer\PrintLayoutAddinSetup.exe
 FriendlyName=PrintLayoutAddin Setup
 AppLaunched=%AppLaunched%
 PostInstallCmd=%PostInstallCmd%
@@ -24,7 +24,7 @@ SourceFiles=SourceFiles
 InstallPrompt=
 DisplayLicense=
 FinishMessage=
-TargetName=C:\code\printlayout-git\print_layout\installer\PrintLayoutAddinSetup.exe
+TargetName=C:\code\printlayout\installer\PrintLayoutAddinSetup.exe
 FriendlyName=PrintLayoutAddin Setup
 AppLaunched=cmd /c installer.cmd
 PostInstallCmd=<None>
@@ -33,7 +33,7 @@ UserQuietInstCmd=
 FILE0=installer.cmd
 FILE1=PrintLayoutAddin.bundle.zip
 [SourceFiles]
-SourceFiles0=C:\code\printlayout-git\print_layout\installer\iexpress\
+SourceFiles0=C:\code\printlayout\installer\iexpress\
 [SourceFiles0]
 %FILE0%=
 %FILE1%=

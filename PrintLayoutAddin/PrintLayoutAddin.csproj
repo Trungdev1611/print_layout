@@ -31,6 +31,8 @@
     <AcSmInteropPath Condition="'$(AcSmInteropPath)' == '' and Exists('$(AutoCADPath)\AcSmComponents.Interop.dll')">$(AutoCADPath)\AcSmComponents.Interop.dll</AcSmInteropPath>
     <AcSmInteropPath Condition="'$(AcSmInteropPath)' == '' and Exists('C:\Program Files\Autodesk\AutoCAD 2024\AcSmComponents.Interop.dll')">C:\Program Files\Autodesk\AutoCAD 2024\AcSmComponents.Interop.dll</AcSmInteropPath>
     <DefineConstants Condition="'$(AcSmInteropPath)' != ''">$(DefineConstants);ACSM_INTEROP</DefineConstants>
+    <!-- Trial build: no license key, expiry date in Core\TrialLicense.cs -->
+    <DefineConstants Condition="'$(Trial)' == 'true'">$(DefineConstants);TRIAL</DefineConstants>
   </PropertyGroup>
 
   <!-- ===================== AutoCAD 2018-2024 : .NET Framework 4.8 ===================== -->

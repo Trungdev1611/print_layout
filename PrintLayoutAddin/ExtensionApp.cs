@@ -1,6 +1,10 @@
 using System.Reflection;
 using Autodesk.AutoCAD.Runtime;
+#if TRIAL
+using LicenseClient = PrintLayoutAddin.Core.TrialLicenseClient;
+#else
 using FlexiLicense;
+#endif
 using PrintLayoutAddin.Core;
 using PrintLayoutAddin.UI;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;

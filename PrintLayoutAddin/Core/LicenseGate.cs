@@ -11,6 +11,13 @@ namespace PrintLayoutAddin.Core
         // without restarting AutoCAD. Re-checks after the dialog closes.
         public static bool Allow(Editor ed)
         {
+#if TRIAL
+            if (!TrialLicense.IsExpired) return true;
+            var expired = $"Bản dùng thử đã hết hạn ngày {TrialLicense.Expiry:dd/MM/yyyy}.";
+            ed?.WriteMessage("\n[License] " + expired);
+            System.Windows.Forms.MessageBox.Show(expired, "Print Layout");
+            return false;
+#else
             var info = LicenseManager.Current;
             if (info.IsValid)
             {
@@ -37,6 +44,7 @@ namespace PrintLayoutAddin.Core
 
             ed?.WriteMessage("\n[License] Command rejected. Run 'PLLICENSE' to activate.");
             return false;
+#endif
         }
     }
 }

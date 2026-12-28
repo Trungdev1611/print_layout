@@ -13,7 +13,11 @@ using PrintLayoutAddin.Core;
 using PrintLayoutAddin.UI;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using Registry = Microsoft.Win32.Registry;
+#if TRIAL
+using LicenseClient = PrintLayoutAddin.Core.TrialLicenseClient;
+#else
 using FlexiLicense;
+#endif
 using System.Reflection;
 namespace PrintLayoutAddin
 {
