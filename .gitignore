@@ -52,3 +52,6 @@ desktop.ini
 PrintLayoutAddin.bundle/**/*.log
 # ---- Internal docs (kept locally only) ----
 docs/
+
+# ---- Installer scripts and packages (kept locally only) ----
+installer/
