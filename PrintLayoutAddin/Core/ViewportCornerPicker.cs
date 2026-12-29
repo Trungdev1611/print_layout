@@ -14,6 +14,12 @@ namespace PrintLayoutAddin.Core
             corners = default;
             if (ed == null) return false;
 
+            UI.Guide.Show("corners",
+                "Chọn vùng đặt bản vẽ (khung nhìn) trên layout mẫu:\n\n"
+                + "1. Bấm góc DƯỚI TRÁI của vùng vẽ.\n"
+                + "2. Bấm góc TRÊN PHẢI.\n\n"
+                + "Chỉ cần làm một lần cho mỗi file.");
+
             ed.WriteMessage(
                 "\nPick 2 viewport corners (saved per DWG — used by Auto Frame Setup and Build Layouts).");
 

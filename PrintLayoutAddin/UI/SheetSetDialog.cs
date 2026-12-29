@@ -1524,10 +1524,16 @@ namespace PrintLayoutAddin.UI
                 // written out first or AcSm rejects the import with a bare HRESULT.
                 var activeDoc = AcadApp.DocumentManager?.MdiActiveDocument;
                 if (activeDoc != null
-                    && !Commands.EnsureSavedForSheetSet(activeDoc, activeDoc.Editor, _dwgPath))
+                    && !Commands.EnsureSavedForSheetSet(activeDoc, activeDoc.Editor, _dwgPath,
+                        writeList
+                            .Where(e => !e.IsSubset && e.Layout != null
+                                && (string.IsNullOrWhiteSpace(e.DwgPath)
+                                    || string.Equals(e.DwgPath, _dwgPath, StringComparison.OrdinalIgnoreCase)))
+                            .Select(e => e.Layout.Name)
+                            .ToList()))
                 {
                     SetStatus(
-                        "Could not save the drawing. Save it manually (Ctrl+S), then Create / Update again.",
+                        "Drawing not saved, so the DST was not written. Save (Ctrl+S) and try again.",
                         true);
                     return false;
                 }

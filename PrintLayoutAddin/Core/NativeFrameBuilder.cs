@@ -230,9 +230,12 @@ namespace PrintLayoutAddin.Core
                 tr.AddNewlyCreatedDBObject(pl, true);
 
                 // Attribute definitions — centred near each other, height ≈ 5% of frame height.
+                // They go on the frame-mark layer: visible in Model, hidden in layouts.
+                FrameMarks.EnsureLayer(db, tr);
                 double h = Math.Max(1.0, Math.Min(width, height) * 0.05);
                 var att = new AttributeDefinition
                 {
+                    Layer = FrameMarks.LayerName,
                     Tag = attributeTag,
                     Prompt = attributeTag,
                     TextString = "",
@@ -250,6 +253,7 @@ namespace PrintLayoutAddin.Core
                 {
                     var nameAtt = new AttributeDefinition
                     {
+                        Layer = FrameMarks.LayerName,
                         Tag = drawingNameTag,
                         Prompt = drawingNameTag,
                         TextString = "",
