@@ -118,11 +118,12 @@ namespace PrintLayoutAddin.Core
             return frames;
         }
 
-        public static string ReadStt(BlockReference br, Config cfg)
+        public static string ReadStt(BlockReference br, Config cfg, Transaction tr = null)
         {
             foreach (ObjectId attId in br.AttributeCollection)
             {
-                var att = attId.GetObject(OpenMode.ForRead) as AttributeReference;
+                // attId.GetObject needs a TransactionManager transaction; open-close callers pass theirs.
+                var att = (tr != null ? tr.GetObject(attId, OpenMode.ForRead) : attId.GetObject(OpenMode.ForRead)) as AttributeReference;
                 if (att == null) continue;
                 if (string.Equals(att.Tag, cfg.AttributeTag, StringComparison.OrdinalIgnoreCase))
                 {
@@ -210,14 +211,14 @@ namespace PrintLayoutAddin.Core
         {
             var numbers = new List<string>();
             var cfg = Config.Instance;
-            using (var tr = db.TransactionManager.StartTransaction())
+            using (var tr = db.TransactionManager.StartOpenCloseTransaction())
             {
                 var model = (BlockTableRecord)tr.GetObject(
                     SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
                 foreach (ObjectId id in model)
                 {
                     if (id.ObjectClass.DxfName != "INSERT") continue;
-                    var number = ReadStt((BlockReference)tr.GetObject(id, OpenMode.ForRead), cfg);
+                    var number = ReadStt((BlockReference)tr.GetObject(id, OpenMode.ForRead), cfg, tr);
                     if (!string.IsNullOrWhiteSpace(number)) numbers.Add(number.Trim());
                 }
                 tr.Commit();

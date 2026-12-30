@@ -115,7 +115,14 @@ namespace PrintLayoutAddin.UI
             if (_watched != null) _watched.CommandEnded += OnCommandEnded;
         }
 
-        private void OnCommandEnded(object sender, CommandEventArgs e) => RefreshTodo();
+        // Only our own commands: doing work after every command (U included) is what broke Ctrl+Z.
+        private void OnCommandEnded(object sender, CommandEventArgs e)
+        {
+            var name = e.GlobalCommandName?.ToUpperInvariant();
+            if (name == "PLSTT" || name == "PLAYOUT" || name == "PLAUTO" || name == "PLCLEAN"
+                || name == "PLSHEETSET" || name == "PLDSTLAYOUTSYNC")
+                RefreshTodo();
+        }
 
         private void RefreshTodo()
         {
@@ -123,22 +130,20 @@ namespace PrintLayoutAddin.UI
             if (doc == null || !Visible) return;
             try
             {
-                using (doc.LockDocument())
-                {
-                    var layouts = LayoutPlotter.GetPrintableLayouts(doc.Database).Select(l => l.Name).ToList();
-                    var numbers = FrameScanner.CollectNumbers(doc.Database);
-                    string template = Config.Instance.TemplateLayout;
+                // Read only, so no document lock: locking records an undo step.
+                var layouts = LayoutPlotter.GetPrintableLayouts(doc.Database).Select(l => l.Name).ToList();
+                var numbers = FrameScanner.CollectNumbers(doc.Database);
+                string template = Config.Instance.TemplateLayout;
 
-                    _todo.Text = string.Join("\n",
-                        Step(layouts.Contains(template, StringComparer.OrdinalIgnoreCase),
-                            "Có layout mẫu " + template, "tạo và chèn khung tên"),
-                        Step(ViewportCornerStore.Load(doc.Name).HasValue,
-                            "Đã chọn 2 góc khung nhìn", "bấm \"Thiết lập khung tên\""),
-                        Step(numbers.Count > 0,
-                            "Đã đánh số " + numbers.Count + " khung", "bấm \"1. Đánh số khung\""),
-                        Step(numbers.Count > 0 && numbers.All(n => layouts.Contains(n, StringComparer.OrdinalIgnoreCase)),
-                            "Đã tạo layout", "bấm \"2. Tạo layout\""));
-                }
+                _todo.Text = string.Join("\n",
+                    Step(layouts.Contains(template, StringComparer.OrdinalIgnoreCase),
+                        "Có layout mẫu " + template, "tạo và chèn khung tên"),
+                    Step(ViewportCornerStore.Load(doc.Name).HasValue,
+                        "Đã chọn 2 góc khung nhìn", "bấm \"Thiết lập khung tên\""),
+                    Step(numbers.Count > 0,
+                        "Đã đánh số " + numbers.Count + " khung", "bấm \"1. Đánh số khung\""),
+                    Step(numbers.Count > 0 && numbers.All(n => layouts.Contains(n, StringComparer.OrdinalIgnoreCase)),
+                        "Đã tạo layout", "bấm \"2. Tạo layout\""));
             }
             catch (Exception ex) { _todo.Text = "Chưa kiểm tra được: " + ex.Message; }
         }
@@ -153,11 +158,11 @@ namespace PrintLayoutAddin.UI
             if (_loading || doc == null) return;
             try
             {
+                var old = DrawingSettings.Load(doc.Database);
+                // Do not dirty the drawing (or its undo history) when nothing changed.
+                if (old.UseSheetSet == _useSheetSet.Checked && old.Revision == _revision.Text.Trim()) return;
                 using (doc.LockDocument())
                 {
-                    var old = DrawingSettings.Load(doc.Database);
-                    // Do not dirty the drawing when nothing changed.
-                    if (old.UseSheetSet == _useSheetSet.Checked && old.Revision == _revision.Text.Trim()) return;
                     new DrawingSettings { UseSheetSet = _useSheetSet.Checked, Revision = _revision.Text.Trim() }
                         .Save(doc.Database);
                 }

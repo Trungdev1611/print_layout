@@ -74,7 +74,7 @@ namespace PrintLayoutAddin.Core
             if (db == null) return map;
             try
             {
-                using (var tr = db.TransactionManager.StartTransaction())
+                using (var tr = db.TransactionManager.StartOpenCloseTransaction())
                 {
                     var dict = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
                     foreach (DBDictionaryEntry entry in dict)

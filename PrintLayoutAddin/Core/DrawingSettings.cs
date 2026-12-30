@@ -16,7 +16,7 @@ namespace PrintLayoutAddin.Core
         public static DrawingSettings Load(Database db)
         {
             var settings = new DrawingSettings();
-            using (var tr = db.TransactionManager.StartTransaction())
+            using (var tr = db.TransactionManager.StartOpenCloseTransaction())
             {
                 var nod = (DBDictionary)tr.GetObject(db.NamedObjectsDictionaryId, OpenMode.ForRead);
                 if (nod.Contains(Key))
