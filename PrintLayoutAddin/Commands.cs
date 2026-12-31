@@ -13,7 +13,11 @@ using PrintLayoutAddin.Core;
 using PrintLayoutAddin.UI;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using Registry = Microsoft.Win32.Registry;
+#if TRIAL
+using LicenseClient = PrintLayoutAddin.Core.TrialLicenseClient;
+#else
 using FlexiLicense;
+#endif
 using System.Reflection;
 namespace PrintLayoutAddin
 {
@@ -21,6 +25,21 @@ namespace PrintLayoutAddin
     {
         private const string RegKey = @"Software\PrintLayoutAddin";
         private static TitleBlockSetupPalette _titleBlockSetupPalette;
+        private static Autodesk.AutoCAD.Windows.PaletteSet _mainPanel;
+
+        [CommandMethod("PLPANEL")]
+        public void PlPanel()
+        {
+            if (_mainPanel == null)
+            {
+                _mainPanel = new Autodesk.AutoCAD.Windows.PaletteSet("INNO Print Layout")
+                {
+                    MinimumSize = new System.Drawing.Size(280, 420),
+                };
+                _mainPanel.Add("Print Layout", new MainPanel());
+            }
+            _mainPanel.Visible = true;
+        }
 
         [CommandMethod("PLSTT")]
         public void PlStt()
@@ -43,6 +62,24 @@ namespace PrintLayoutAddin
                 ed.WriteMessage("\nPLSTT must be run in ModelSpace.");
                 return;
             }
+
+            // No frame yet: create them first. Only then, because PLAUTO would stack a second
+            // set on top of existing ones. Cancelling its picker just continues PLSTT.
+            if (!FrameScanner.HasFrames(db))
+            {
+                ed.WriteMessage("\nModelSpace has no numbering frame yet, pick the block that marks a frame.");
+                Guide.Show("frameBlock",
+                    "Bản vẽ chưa có khung để đánh số.\n\n"
+                    + "Ở hộp tiếp theo, chọn block đánh dấu MỘT khung bản vẽ (ví dụ \"Z2.Khung TB\"). "
+                    + "Tool sẽ tạo khung PL_… ở Model tại mọi vị trí có block đó.");
+                PlAuto();
+            }
+
+            if (!Guide.Show("polyline",
+                "Bấm vào đường polyline đi qua các khung, theo thứ tự muốn đánh số.\n\n"
+                + "Chưa vẽ thì chọn \"Hủy để đi vẽ\", vẽ bằng lệnh PLINE rồi bấm Đánh số khung lại.",
+                "Hủy để đi vẽ"))
+                return;
 
             // Step 1 — polyline
             var peo = new PromptEntityOptions("\nSelect guide polyline crossing the frames: ");
@@ -106,10 +143,21 @@ namespace PrintLayoutAddin
                     ed.WriteMessage("\nTip: tick 'Allow count mismatch' in the dialog to apply the overlap anyway.");
                     return;
                 }
+                try
+                {
+                    FrameMarks.Hide(db, polyId);
+                    ed.WriteMessage($"\nGuide polyline and frame text moved to layer '{FrameMarks.LayerName}' (hidden in layouts).");
+                }
+                catch (System.Exception ex)
+                {
+                    ed.WriteMessage($"\nCould not hide the frame marks: {ex.Message}");
+                }
                 ed.WriteMessage($"\nNumbered {result.Assigned} frame(s). " +
                                 $"Vertices missing a frame: {result.VertexMissed}. " +
                                 $"Frames left unnumbered: {result.FramesSkipped}. " +
                                 $"Codes unused: {result.CodesUnused}.");
+                Guide.Show("numbered",
+                    $"Đã đánh số {result.Assigned} khung.\n\nTiếp theo bấm \"2. Tạo layout\".");
                 if (drawingNames != null)
                 {
                     ed.WriteMessage(
@@ -267,17 +315,32 @@ namespace PrintLayoutAddin
                 }
 
             ed.WriteMessage($"\nDone. Created {created} layouts, skipped {skipped}, errors {errors}.");
-            ed.WriteMessage("\nTitle-block Sheet Set fields may show #### until you Create / Update a DST.");
             try { LayoutDstSyncWatcher.RefreshSnapshot(); } catch { }
 
-            if (!Config.Instance.AutoSheetSetAfterLayout)
-            {
-                SheetSetAutoLog.Write(ed, doc?.Name,
-                    "skipped — no auto DST after PLAYOUT (open Create Sheet Set to write a .dst)");
-            }
-            else
+            try { FrameMarks.Hide(db, ObjectId.Null); }
+            catch (System.Exception ex) { ed.WriteMessage($"\nCould not hide the frame marks: {ex.Message}"); }
+
+            var settings = DrawingSettings.Load(db);
+            if (settings.UseSheetSet)
             {
                 TryAutoSheetSetAfterLayout(doc, ed, created, skipped, errors);
+                return;
+            }
+
+            try
+            {
+                var filled = TitleBlockDirectFill.Apply(
+                    db, orderedNames, FrameScanner.CollectDrawingNamesByStt(db), settings.Revision);
+                ed.WriteMessage($"\nFilled {filled.Texts} title-block text(s) on {filled.Layouts} layout(s).");
+                if (filled.LayoutsWithoutFields.Count > 0)
+                    ed.WriteMessage("\nNo title-block fields/placeholders on: "
+                        + string.Join(", ", filled.LayoutsWithoutFields)
+                        + ". Set them up on the template layout first.");
+                ed.Regen();
+            }
+            catch (System.Exception ex)
+            {
+                ed.WriteMessage($"\nCould not fill the title blocks: {ex.Message}");
             }
         }
 
@@ -332,11 +395,11 @@ namespace PrintLayoutAddin
                 SheetSetAutoLog.Write(ed, dwgPath,
                     $"drawing-name map entries={drawingNames?.Count ?? 0}");
 
-                if (!EnsureSavedForSheetSet(doc, ed, dwgPath))
+                if (!EnsureSavedForSheetSet(doc, ed, dwgPath, layouts.Select(l => l.Name)))
                 {
                     NotifyAutoSheetSetFailed(
-                        "The drawing could not be saved, and AcSm can only import layouts that "
-                        + "exist in the saved .dwg. See the log for details.");
+                        "The drawing was not saved, and AcSm can only import layouts that "
+                        + "exist in the saved .dwg.");
                     return;
                 }
 
@@ -385,7 +448,9 @@ namespace PrintLayoutAddin
         /// layouts PLAYOUT just created stay invisible to it until the drawing is written out —
         /// the sync then fails with a bare HRESULT 0x80040211 that names no cause. Save first.
         /// </summary>
-        internal static bool EnsureSavedForSheetSet(Document doc, Editor ed, string dwgPath)
+        internal static bool EnsureSavedForSheetSet(
+            Document doc, Editor ed, string dwgPath,
+            System.Collections.Generic.IEnumerable<string> layoutNames)
         {
             int dbmod = 0;
             try { dbmod = Convert.ToInt32(AcadApp.GetSystemVariable("DBMOD")); }
@@ -394,6 +459,29 @@ namespace PrintLayoutAddin
             {
                 SheetSetAutoLog.Write(ed, dwgPath, "DWG has no unsaved changes (DBMOD=0)");
                 return true;
+            }
+
+            // ImportSheet only needs the layouts to exist in the saved file.
+            var missing = LayoutsMissingOnDisk(doc.Name, layoutNames);
+            if (missing != null && missing.Count == 0)
+            {
+                SheetSetAutoLog.Write(ed, dwgPath,
+                    "all layouts already in the saved DWG — not saving unsaved changes");
+                return true;
+            }
+
+            // Never overwrite the user's file without asking.
+            var answer = MessageBox.Show(
+                "Tạo Sheet Set cần lưu bản vẽ (AutoCAD chỉ đọc layout từ file đã lưu).\n\n"
+                + (missing != null ? "Layout chưa được lưu: " + string.Join(", ", missing) + "\n" : "")
+                + "Lưu đè file này bây giờ?\n" + dwgPath,
+                "Print Layout — Sheet Set",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes)
+            {
+                SheetSetAutoLog.Write(ed, dwgPath, "user declined saving — sheet set not written");
+                return false;
             }
 
             try
@@ -417,6 +505,31 @@ namespace PrintLayoutAddin
                 SheetSetAutoLog.Write(ed, dwgPath,
                     "could not save the DWG before sheet set sync: " + ex.Message);
                 return false;
+            }
+        }
+
+        /// <summary>Layouts absent from the DWG on disk; null when the file cannot be read.</summary>
+        private static System.Collections.Generic.List<string> LayoutsMissingOnDisk(
+            string path, System.Collections.Generic.IEnumerable<string> layoutNames)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+                using (var saved = new Database(false, true))
+                {
+                    saved.ReadDwgFile(path, FileShare.ReadWrite, true, "");
+                    using (var tr = saved.TransactionManager.StartTransaction())
+                    {
+                        var onDisk = (DBDictionary)tr.GetObject(saved.LayoutDictionaryId, OpenMode.ForRead);
+                        var missing = layoutNames.Where(n => !onDisk.Contains(n)).Distinct().ToList();
+                        tr.Commit();
+                        return missing;
+                    }
+                }
+            }
+            catch
+            {
+                return null; // unreadable: fall back to asking to save
             }
         }
 
@@ -764,8 +877,6 @@ namespace PrintLayoutAddin
 
             if (options == null) return;
 
-            if (options.PlotToFile && !EnsureSavedForPublish(doc, ed)) return;
-
             if (options.PlotToFile && options.PdfOutputMode == PdfOutputMode.Combined && File.Exists(options.OutputPath))
             {
                 var answer = MessageBox.Show(
@@ -850,7 +961,8 @@ namespace PrintLayoutAddin
             LicenseLog.Write("PLSHEETSET", licResult);
             if (!LicenseClient.HandleResult(licResult)) return;
             if (!LicenseGate.Allow(ed)) return;
-            if (!EnsureSavedForPublish(doc, ed)) return;
+            // No save prompt here: Create / Update checks the saved file itself,
+            // and PDF export goes through PLPRINT, which asks on its own.
 
             try
             {
@@ -1202,59 +1314,6 @@ namespace PrintLayoutAddin
         private static string DefaultPdfPath(Document doc)
         {
             return PublishPaths.DefaultPdfPath(doc?.Name);
-        }
-
-        private static bool EnsureSavedForPublish(Document doc, Editor ed)
-        {
-            // Publishing reads the DWG from disk, so any edits made since the last save would be
-            // silently left out of the PDF. Warn (and optionally save) when the drawing is dirty.
-            bool savedToDisk = false;
-            try { savedToDisk = !string.IsNullOrWhiteSpace(doc.Name) && File.Exists(doc.Name); }
-            catch { }
-            if (!savedToDisk) return true; // never saved: PublishPdf will report the proper message
-
-            int dbmod = 0;
-            try { dbmod = Convert.ToInt32(AcadApp.GetSystemVariable("DBMOD")); }
-            catch { }
-            if (dbmod == 0) return true;
-
-            var answer = MessageBox.Show(
-                "The drawing has unsaved changes.\n\n" +
-                "PDF export reads the saved DWG from disk, so unsaved changes will NOT appear in the PDF.\n\n" +
-                "Save the drawing now before exporting?",
-                "Print / Export PDF",
-                MessageBoxButtons.YesNoCancel,
-                MessageBoxIcon.Warning);
-            if (answer == DialogResult.Cancel) return false;
-            if (answer == DialogResult.No) return true; // proceed with the on-disk version
-
-            try
-            {
-                // Must lock the document — SaveAs from a WinForms MessageBox callback
-                // otherwise often throws and the command aborts with no dialog.
-                using (doc.LockDocument())
-                {
-                    doc.Database.SaveAs(
-                        doc.Name,
-                        true,
-                        doc.Database.OriginalFileVersion,
-                        doc.Database.SecurityParameters);
-                }
-                ed.WriteMessage("\nDrawing saved.");
-                return true;
-            }
-            catch (System.Exception ex)
-            {
-                ed.WriteMessage("\nCould not save the drawing: " + ex.Message);
-                MessageBox.Show(
-                    "Could not save the drawing:\n\n" + ex.Message +
-                    "\n\nTip: save manually (Ctrl+S), then run the command again.\n" +
-                    "Or click No on the previous prompt to export the last saved version.",
-                    "Print / Export PDF",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-                return false;
-            }
         }
 
         private static void OpenOutput(PrintJobOptions options, Editor ed)

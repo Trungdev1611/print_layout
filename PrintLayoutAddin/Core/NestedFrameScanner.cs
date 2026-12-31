@@ -52,12 +52,20 @@ namespace PrintLayoutAddin.Core
             if (string.IsNullOrWhiteSpace(name)) return true;
             var n = name.Trim();
             if (n.StartsWith("PL_", StringComparison.OrdinalIgnoreCase)) return true;
-            if (n.StartsWith("A$", StringComparison.OrdinalIgnoreCase)) return true;
             if (n.StartsWith("*", StringComparison.Ordinal)) return true;
-            // Dynamic / nested effective names: "D2.Khung TB|A$..." or "D2.Khung TB|D2.Khung TB"
-            if (n.IndexOf('|') >= 0) return true;
-            if (n.IndexOf("A$", StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            return false;
+
+            // "xref|block": a block defined inside an xref. A team may keep all frames as
+            // blocks in one frame file (often pasted blocks named A$...), so offer those
+            // when the xref itself is named as a frame file; any other xref stays hidden.
+            int bar = n.IndexOf('|');
+            if (bar >= 0)
+            {
+                var xref = n.Substring(0, bar);
+                return xref.IndexOf("khung", StringComparison.OrdinalIgnoreCase) < 0
+                    && xref.IndexOf("frame", StringComparison.OrdinalIgnoreCase) < 0;
+            }
+
+            return n.IndexOf("A$", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>

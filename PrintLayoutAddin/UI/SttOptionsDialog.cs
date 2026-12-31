@@ -180,8 +180,8 @@ namespace PrintLayoutAddin.UI
                 Dock = DockStyle.Fill,
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
-                ReadOnly = true,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                SelectionMode = DataGridViewSelectionMode.CellSelect,
+                EditMode = DataGridViewEditMode.EditOnEnter,
                 MultiSelect = false,
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
                 RowHeadersVisible = false,
@@ -216,7 +216,12 @@ namespace PrintLayoutAddin.UI
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
                 FillWeight = 25,
             });
-            _root.Controls.Add(WrapCard(_grid, "Preview"), 0, 3);
+            // Only the drawing name can be typed; numbers stay generated so they cannot collide.
+            foreach (DataGridViewColumn column in _grid.Columns)
+                column.ReadOnly = column.Name != "DrawingNameCol";
+            _grid.CellBeginEdit += (s, e) => e.Cancel = !_assignDrawingNameChk.Checked;
+            _grid.CellEndEdit += OnDrawingNameTyped;
+            _root.Controls.Add(WrapCard(_grid, "Preview - bấm vào ô Drawing Name để gõ tên"), 0, 3);
 
             // Buttons
             var btnPanel = new FlowLayoutPanel
@@ -658,8 +663,31 @@ namespace PrintLayoutAddin.UI
         // =============================================================
         // Preview / validation
         // =============================================================
+        /// <summary>Names typed into the preview, by row; they win over generated or imported ones.</summary>
+        private readonly Dictionary<int, string> _typedNames = new Dictionary<int, string>();
+
+        private void OnDrawingNameTyped(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "DrawingNameCol") return;
+            var typed = (_grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value as string ?? "").Trim();
+            var shown = _cachedDrawingNames != null && e.RowIndex < _cachedDrawingNames.Count
+                ? _cachedDrawingNames[e.RowIndex] ?? ""
+                : "";
+            if (typed == shown) return;
+
+            // Emptying a cell goes back to the generated name (shown again on the next preview).
+            if (typed.Length == 0) _typedNames.Remove(e.RowIndex);
+            else
+            {
+                _typedNames[e.RowIndex] = typed;
+                if (_cachedDrawingNames != null && e.RowIndex < _cachedDrawingNames.Count)
+                    _cachedDrawingNames[e.RowIndex] = typed;
+            }
+        }
+
         private void DoPreview(bool showErrors)
         {
+            _grid.EndEdit();
             List<string> codes = null;
             List<string> drawingNames = null;
             List<string> notes = null;
@@ -693,6 +721,13 @@ namespace PrintLayoutAddin.UI
                     drawingNames = new List<string>(_importedDrawingNames);
                 else
                     drawingNames = GenerateDrawingNames(codes.Count, errors);
+
+                if (drawingNames != null)
+                {
+                    foreach (var typed in _typedNames)
+                        if (typed.Key < drawingNames.Count)
+                            drawingNames[typed.Key] = typed.Value;
+                }
             }
 
             // Validate against expected count + duplicates

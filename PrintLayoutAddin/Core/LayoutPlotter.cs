@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
@@ -68,7 +68,7 @@ namespace PrintLayoutAddin.Core
         public static List<PrintableLayout> GetPrintableLayouts(Database db)
         {
             var layouts = new List<PrintableLayout>();
-            using (var tr = db.TransactionManager.StartTransaction())
+            using (var tr = db.TransactionManager.StartOpenCloseTransaction())
             {
                 var dict = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
                 foreach (DBDictionaryEntry entry in dict)
@@ -189,7 +189,7 @@ namespace PrintLayoutAddin.Core
             {
                 if (options.PlotToFile)
                 {
-                    PublishPdf(doc, options, lm, log);
+                    PlotPdf(doc, options, lm, log);
                     return;
                 }
 
@@ -209,63 +209,42 @@ namespace PrintLayoutAddin.Core
             }
         }
 
-        private static void PublishPdf(
+        /// <summary>
+        /// PDF export through the plot engine, the same path as a physical printer: the dialog's
+        /// choices go in as override settings and the open drawing is plotted as it is, saved or not.
+        /// (Publishing through a .dsd ignored those choices and only saw the file on disk.)
+        /// </summary>
+        private static void PlotPdf(
             Document doc,
             PrintJobOptions options,
             LayoutManager lm,
             Action<string> log)
         {
-            if (string.IsNullOrWhiteSpace(doc.Name) || !File.Exists(doc.Name))
-                throw new InvalidOperationException("Save the DWG before publishing layouts to PDF.");
+            var plotInfos = BuildPlotInfos(doc.Database, options, lm);
+            if (plotInfos.Count == 0) return;
 
-            string setupName = "PLPRINT_PAGESETUP";
+            object oldBackgroundPlot = AcadApp.GetSystemVariable("BACKGROUNDPLOT");
+            AcadApp.SetSystemVariable("BACKGROUNDPLOT", 0);
             try
             {
-                CreateNamedPageSetup(doc.Database, setupName, options);
-
-                object oldBackgroundPlot = null;
-                try
+                if (options.PdfOutputMode == PdfOutputMode.SeparatePerLayout)
                 {
-                    try { oldBackgroundPlot = AcadApp.GetSystemVariable("BACKGROUNDPLOT"); } catch { }
-                    try { AcadApp.SetSystemVariable("BACKGROUNDPLOT", 0); } catch { }
-                    // Publishing MUST run in the foreground. With background publishing on, PublishDsd
-                    // returns immediately while the job keeps running; the temp .dsd is then deleted and
-                    // the progress dialog disposed out from under it -> access violation / AutoCAD crash.
-                    try
+                    DeleteExistingSeparatePdfs(options);
+                    foreach (var pi in plotInfos)
                     {
-                        var bgp = AcadApp.GetSystemVariable("BACKGROUNDPLOT");
-                        if (bgp != null && Convert.ToInt32(bgp) != 0)
-                            log?.Invoke("Warning: BACKGROUNDPLOT could not be set to 0; publishing may be unstable.");
-                    }
-                    catch { }
-
-                    if (options.PdfOutputMode == PdfOutputMode.SeparatePerLayout)
-                    {
-                        DeleteExistingSeparatePdfs(options);
-                        log?.Invoke($"Publishing {options.Layouts.Count} layouts into separate PDFs...");
-                        PublishDsd(doc, options.Layouts, setupName, options.OutputPath, SheetType.SinglePdf);
-                    }
-                    else
-                    {
-                        if (File.Exists(options.OutputPath)) File.Delete(options.OutputPath);
-                        log?.Invoke($"Publishing {options.Layouts.Count} layouts into one PDF...");
-                        PublishDsd(doc, options.Layouts, setupName, options.OutputPath, SheetType.MultiPdf);
+                        var path = Path.Combine(options.OutputPath, MakeSafeFileName(pi.LayoutName) + ".pdf");
+                        PlotDocument(doc, lm, new List<PreparedPlotInfo> { pi }, 1, true, path, log);
                     }
                 }
-                finally
+                else
                 {
-                    if (oldBackgroundPlot != null)
-                    {
-                        try { AcadApp.SetSystemVariable("BACKGROUNDPLOT", oldBackgroundPlot); } catch { }
-                    }
+                    if (File.Exists(options.OutputPath)) File.Delete(options.OutputPath);
+                    PlotDocument(doc, lm, plotInfos, 1, true, options.OutputPath, log);
                 }
             }
             finally
             {
-                if (options.Layouts.Count > 0)
-                {
-                    try { lm.CurrentLayout = options.Layouts[0].Name; } catch { }
-                }
+                AcadApp.SetSystemVariable("BACKGROUNDPLOT", oldBackgroundPlot);
             }
         }
 
@@ -282,111 +261,6 @@ namespace PrintLayoutAddin.Core
             catch
             {
                 // If a PDF is open/locked, let PublishDsd report the real failure path.
-            }
-        }
-
-        private static void PublishDsd(
-            Document doc,
-            IList<PrintableLayout> layouts,
-            string setupName,
-            string outputPath,
-            SheetType sheetType)
-        {
-            // PDF/file output ignores the number of copies (it always produces one file), so we publish
-            // a single set of sheets. Copies are honored only when plotting to a physical printer.
-            var entries = new DsdEntryCollection();
-            foreach (var layout in layouts)
-            {
-                entries.Add(new DsdEntry
-                {
-                    DwgName = doc.Name,
-                    Layout = layout.Name,
-                    Title = layout.Name,
-                    Nps = setupName,
-                    NpsSourceDwg = doc.Name
-                });
-            }
-
-            var dsdPath = Path.Combine(
-                Path.GetTempPath(),
-                "PLPRINT_" + Guid.NewGuid().ToString("N") + ".dsd");
-
-            try
-            {
-                using (var dsd = new DsdData())
-                {
-                    dsd.SetDsdEntryCollection(entries);
-                    dsd.SheetType = sheetType;
-                    dsd.NoOfCopies = 1; // copies are handled by repeating entries above (PDF ignores NoOfCopies)
-                    dsd.DestinationName = outputPath;
-                    dsd.ProjectPath = Path.GetDirectoryName(outputPath);
-                    dsd.SheetSetName = Path.GetFileNameWithoutExtension(outputPath);
-                    dsd.PromptForDwfName = false;
-                    dsd.IsHomogeneous = true;
-                    dsd.LogFilePath = Path.ChangeExtension(outputPath, ".log");
-                    dsd.WriteDsd(dsdPath);
-                }
-
-                using (var progress = new PlotProgressDialog(false, entries.Count, true))
-                {
-                    progress.set_PlotMsgString(PlotMessageIndex.DialogTitle, "Publish PDF");
-                    progress.set_PlotMsgString(PlotMessageIndex.CancelJobButtonMessage, "Cancel job");
-                    progress.set_PlotMsgString(PlotMessageIndex.CancelSheetButtonMessage, "Cancel sheet");
-                    progress.set_PlotMsgString(PlotMessageIndex.SheetSetProgressCaption, "Sheet set progress");
-                    progress.set_PlotMsgString(PlotMessageIndex.SheetProgressCaption, "Sheet progress");
-                    progress.IsVisible = true;
-                    AcadApp.Publisher.PublishDsd(dsdPath, progress);
-                }
-            }
-            finally
-            {
-                try { if (File.Exists(dsdPath)) File.Delete(dsdPath); } catch { }
-            }
-        }
-
-        private static void CreateNamedPageSetup(Database db, string setupName, PrintJobOptions options)
-        {
-            var psv = PlotSettingsValidator.Current;
-            using (var tr = db.TransactionManager.StartTransaction())
-            {
-                var dict = (DBDictionary)tr.GetObject(db.PlotSettingsDictionaryId, OpenMode.ForWrite);
-                if (dict.Contains(setupName))
-                {
-                    var old = tr.GetObject(dict.GetAt(setupName), OpenMode.ForWrite) as PlotSettings;
-                    old?.Erase();
-                }
-
-                var ps = new PlotSettings(false)
-                {
-                    PlotSettingsName = setupName
-                };
-                psv.SetPlotConfigurationName(ps, options.DeviceName, options.MediaName);
-                psv.RefreshLists(ps);
-                psv.SetPlotType(ps, options.PlotArea == PlotAreaChoice.Extents
-                    ? Autodesk.AutoCAD.DatabaseServices.PlotType.Extents
-                    : Autodesk.AutoCAD.DatabaseServices.PlotType.Layout);
-                if (options.PlotArea == PlotAreaChoice.Extents)
-                    psv.SetPlotCentered(ps, true);
-                psv.SetUseStandardScale(ps, true);
-                psv.SetStdScaleType(ps, (options.ScaleToFit || options.PlotArea == PlotAreaChoice.Extents)
-                    ? StdScaleType.ScaleToFit
-                    : StdScaleType.StdScale1To1);
-                if (!string.IsNullOrWhiteSpace(options.StyleSheet))
-                    psv.SetCurrentStyleSheet(ps, options.StyleSheet);
-
-                switch (options.Orientation)
-                {
-                    case PlotOrientationChoice.Portrait:
-                        psv.SetPlotRotation(ps, PlotRotation.Degrees000);
-                        break;
-                    case PlotOrientationChoice.Landscape:
-                        psv.SetPlotRotation(ps, PlotRotation.Degrees090);
-                        break;
-                }
-
-                dict.SetAt(setupName, ps);
-                tr.AddNewlyCreatedDBObject(ps, true);
-                tr.Commit();
             }
         }
 
@@ -434,6 +308,8 @@ namespace PrintLayoutAddin.Core
 
                         var pageInfo = new PlotPageInfo();
                         bool lastSheet = sheetIndex == sheetCount;
+                        // The engine rejects a page whose layout is not current (eLayoutNotCurrent).
+                        lm.CurrentLayout = pi.LayoutName;
                         engine.BeginPage(pageInfo, pi.Info, lastSheet, null);
                         engine.BeginGenerateGraphics(null);
                         engine.EndGenerateGraphics(null);
@@ -485,7 +361,10 @@ namespace PrintLayoutAddin.Core
                         : StdScaleType.StdScale1To1);
 
                     if (!string.IsNullOrWhiteSpace(options.StyleSheet))
+                    {
                         psv.SetCurrentStyleSheet(ps, options.StyleSheet);
+                        ps.PlotPlotStyles = true;
+                    }
 
                     switch (options.Orientation)
                     {

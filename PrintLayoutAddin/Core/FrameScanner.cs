@@ -118,11 +118,12 @@ namespace PrintLayoutAddin.Core
             return frames;
         }
 
-        public static string ReadStt(BlockReference br, Config cfg)
+        public static string ReadStt(BlockReference br, Config cfg, Transaction tr = null)
         {
             foreach (ObjectId attId in br.AttributeCollection)
             {
-                var att = attId.GetObject(OpenMode.ForRead) as AttributeReference;
+                // attId.GetObject needs a TransactionManager transaction; open-close callers pass theirs.
+                var att = (tr != null ? tr.GetObject(attId, OpenMode.ForRead) : attId.GetObject(OpenMode.ForRead)) as AttributeReference;
                 if (att == null) continue;
                 if (string.Equals(att.Tag, cfg.AttributeTag, StringComparison.OrdinalIgnoreCase))
                 {
@@ -176,6 +177,53 @@ namespace PrintLayoutAddin.Core
                 tr.Commit();
             }
             return result;
+        }
+
+        /// <summary>
+        /// True when ModelSpace already has a frame: a block with the number attribute,
+        /// or one numbered earlier through the XData fallback.
+        /// </summary>
+        public static bool HasFrames(Database db)
+        {
+            var cfg = Config.Instance;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var model = (BlockTableRecord)tr.GetObject(
+                    SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId id in model)
+                {
+                    if (id.ObjectClass.DxfName != "INSERT") continue;
+                    var br = (BlockReference)tr.GetObject(id, OpenMode.ForRead);
+                    if (br.GetXDataForApplication(cfg.XdataAppName) != null) return true;
+                    foreach (ObjectId attId in br.AttributeCollection)
+                    {
+                        var att = (AttributeReference)tr.GetObject(attId, OpenMode.ForRead);
+                        if (string.Equals(att.Tag, cfg.AttributeTag, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>Numbers currently written on ModelSpace frames.</summary>
+        public static List<string> CollectNumbers(Database db)
+        {
+            var numbers = new List<string>();
+            var cfg = Config.Instance;
+            using (var tr = db.TransactionManager.StartOpenCloseTransaction())
+            {
+                var model = (BlockTableRecord)tr.GetObject(
+                    SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId id in model)
+                {
+                    if (id.ObjectClass.DxfName != "INSERT") continue;
+                    var number = ReadStt((BlockReference)tr.GetObject(id, OpenMode.ForRead), cfg, tr);
+                    if (!string.IsNullOrWhiteSpace(number)) numbers.Add(number.Trim());
+                }
+                tr.Commit();
+            }
+            return numbers;
         }
 
         public static bool WriteStt(BlockReference br, string value, Config cfg, Transaction tr)

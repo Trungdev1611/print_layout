@@ -172,6 +172,21 @@ namespace PrintLayoutAddin.UI
                     .SendStringToExecute("_PLLICENSE ", true, false, true))
             };
 
+            var btnPanel = new RibbonButton
+            {
+                Text = "Mở\nPanel",
+                ShowText = true,
+                ShowImage = true,
+                LargeImage = DrawPanelIcon(32),
+                Image = DrawPanelIcon(16),
+                Size = RibbonItemSize.Large,
+                Orientation = Orientation.Vertical,
+                Description = "Mở bảng điều khiển: thiết lập, đánh số, tạo layout, in (PLPANEL).",
+                CommandHandler = new RelayCommand(() => AcadApp.DocumentManager.MdiActiveDocument?
+                    .SendStringToExecute("_PLPANEL ", true, false, true))
+            };
+
+            panelSource.Items.Add(btnPanel);
             panelSource.Items.Add(btnFrameSetup);
             panelSource.Items.Add(btnAuto);
             panelSource.Items.Add(btnStt);
@@ -200,6 +215,25 @@ namespace PrintLayoutAddin.UI
         }
 
         // ---------- Icon drawing ----------
+
+        private static BitmapSource DrawPanelIcon(int size)
+        {
+            return BuildBitmap(size, g =>
+            {
+                g.Clear(Color.Transparent);
+                float pad = size * 0.12f;
+                float inner = size - pad * 2;
+                using (var frame = new Pen(Color.FromArgb(255, 60, 110, 180), Math.Max(1f, size / 16f)))
+                using (var bar = new SolidBrush(Color.FromArgb(255, 60, 110, 180)))
+                {
+                    g.DrawRectangle(frame, pad, pad, inner, inner);
+                    // Three stacked rows: the steps listed in the panel.
+                    for (int i = 0; i < 3; i++)
+                        g.FillRectangle(bar, pad + inner * 0.18f, pad + inner * (0.18f + i * 0.26f),
+                            inner * 0.64f, inner * 0.14f);
+                }
+            });
+        }
 
         private static BitmapSource DrawAutoIcon(int size)
         {

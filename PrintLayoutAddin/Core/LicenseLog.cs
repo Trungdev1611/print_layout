@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+#if !TRIAL
 using FlexiLicense;
+#endif
 
 namespace PrintLayoutAddin.Core
 {
@@ -24,6 +26,9 @@ namespace PrintLayoutAddin.Core
             }
         }
 
+#if TRIAL
+        public static void Write(string source, object result) { }
+#else
         public static void Write(string source, VerifyResult result)
         {
             try
@@ -36,5 +41,6 @@ namespace PrintLayoutAddin.Core
             }
             catch { /* logging khong duoc lam vo add-in */ }
         }
+#endif
     }
 }

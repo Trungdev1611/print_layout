@@ -664,6 +664,28 @@ namespace PrintLayoutAddin.UI
                 DialogResult = DialogResult.None;
                 return;
             }
+
+            // Printing a layout 1:1 on paper with margins crops the frame: offer the full-bleed twin.
+            var fullBleed = FindFullBleedTwin(media);
+            if (fullBleed != null && ParsePlotArea() == PlotAreaChoice.Layout && !_scaleToFitChk.Checked)
+            {
+                var answer = MessageBox.Show(this,
+                    "Khổ giấy \"" + media + "\" có lề không in được, in tỉ lệ 1:1 dễ bị mất khung.\n\n" +
+                    "Đổi sang \"" + fullBleed + "\"?\n\n" +
+                    "Yes: đổi khổ rồi in (nên chọn)\nNo: giữ khổ đang chọn\nCancel: quay lại",
+                    "In PDF", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (answer == DialogResult.Cancel)
+                {
+                    DialogResult = DialogResult.None;
+                    return;
+                }
+                if (answer == DialogResult.Yes)
+                {
+                    _mediaCombo.SelectedItem = fullBleed;
+                    media = fullBleed;
+                }
+            }
+
             string style = _styleCombo.SelectedItem?.ToString();
             if (style == UseLayoutStyle) style = null;
 
@@ -694,6 +716,19 @@ namespace PrintLayoutAddin.UI
             SaveValues(media.CanonicalName, style, outputPath, outputMode, ParsePlotArea());
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        // "ISO_A1_(841.00_x_594.00_MM)" -> "ISO_full_bleed_A1_(841.00_x_594.00_MM)", if the device has it.
+        private PlotMediaOption FindFullBleedTwin(PlotMediaOption media)
+        {
+            var name = media.CanonicalName;
+            if (string.IsNullOrEmpty(name) || name.IndexOf("full_bleed", StringComparison.OrdinalIgnoreCase) >= 0)
+                return null;
+            int cut = name.IndexOf('_');
+            if (cut < 0) return null;
+            var twin = name.Insert(cut + 1, "full_bleed_");
+            return _mediaCombo.Items.OfType<PlotMediaOption>().FirstOrDefault(m =>
+                string.Equals(m.CanonicalName, twin, StringComparison.OrdinalIgnoreCase));
         }
 
         private string GetSeparateOutputFolder(string path)
